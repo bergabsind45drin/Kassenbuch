@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kassenbuch Mobil</title>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+body{
+    background:#111;
+    color:#f5f5f5;
+    font-family:Arial, sans-serif;
+    padding:10px;
+}
+.container{
+    max-width:600px;
+    margin:auto;
+}
+h2{
+    margin-top:20px;
+    color:#ffd700;
+    font-size:1.3em;
+}
+h1.kassenbuch{
+    text-align:center;
+    font-size:2em;
+    color:#ffd700;
+    margin-bottom:10px;
+}
+table{
+    width:100%;
+    border-collapse:collapse;
+    margin-top:10px;
+    background:#1a1a1a;
+    font-size:0.9em;
+}
+th, td{
+    border:1px solid #333;
+    padding:6px;
+    text-align:center;
+}
+th{
+    background:#222;
+    color:#ffd700;
+}
+input, select{
+    padding:10px;
+    font-size:1em;
+    background:#222;
+    border:1px solid #444;
+    color:#fff;
+    border-radius:8px;
+}
+button{
+    padding:12px 18px;
+    background:#e6c200; 
+    border:none;
+    color:#000;
+    font-weight:bold;
+    cursor:pointer;
+    border-radius:12px;
+    transition:0.2s ease;
+    box-shadow:0 2px 6px rgba(0,0,0,0.4);
+    font-size:1em;
+}
+button:hover{
+    background:#d4b200;
+    transform:translateY(-2px);
+}
+.deleteBtn{
+    background:#ff4d4d;
+    color:#fff;
+}
+.deleteBtn:hover{
+    background:#e60000;
+}
+.totalBox{
+    font-size:1.4em;
+    font-weight:bold;
+    margin-top:10px;
+    color:#ffd700;
+    text-align:center;
+}
+.actionRow{
+    display:flex;
+    flex-wrap:wrap;
+    gap:10px;
+    margin-top:10px;
+}
+.actionRow input, .actionRow select{
+    flex:1 1 45%;
+}
+.actionRow button{
+    flex:1 1 45%;
+}
+.typSymbolPlus{
+    color: #00aa00;
+    font-weight:bold;
+}
+.typSymbolMinus{
+    color: #ff4d4d;
+    font-weight:bold;
+}
+.table-wrapper{
+    overflow-x:auto;
+}
+.filterBox{
+    margin-top:15px;
+    padding:10px;
+    background:#1a1a1a;
+    border-radius:10px;
+}
+.filterBox input{
+    margin-bottom:5px;
+}
+.filterResult{
+    margin-top:5px;
+    font-size:1em;
+}
+</style>
+</head>
+<body>
+
+<div class="container">
+
+<h1 class="kassenbuch">Kassenbuch</h1>
+
+<div class="totalBox">
+Aktueller Bestand: <span id="gesamtAnzeige">0.00</span> €
+</div>
+
+<div class="table-wrapper">
+<table>
+<thead>
+<tr>
+<th>Wert</th>
+<th>Anzahl</th>
+<th>Gesamt (€)</th>
+</tr>
+</thead>
+<tbody id="overviewBody"></tbody>
+</table>
+</div>
+
+<h2>Buchung</h2>
+
+<div class="actionRow">
+<input type="date" id="datumInput" required>
+<select id="typSelect">
+    <option value="einzahlung">Einzahlung</option>
+    <option value="entnahme">Entnahme</option>
+</select>
+<select id="wertSelect"></select>
+<input type="number" id="anzahlInput" placeholder="Anzahl" step="0.01">
+<input type="number" id="betragInput" placeholder="Oder Gesamtbetrag" step="0.01">
+<button id="addBtn">Hinzufügen</button>
+<button id="pdfBtn">PDF Export</button>
+</div>
+
+<h2>Einzelbuchungen</h2>
+
+<div class="table-wrapper">
+<table>
+<thead>
+<tr>
+<th>Datum</th>
+<th>Typ</th>
+<th>Wert</th>
+<th>Anzahl</th>
+<th>Gesamt (€)</th>
+<th>Löschen</th>
+</tr>
+</thead>
+<tbody id="entryBody"></tbody>
+</table>
+</div>
+
+<h2>Filter nach Zeitraum</h2>
+<div class="filterBox">
+<input type="date" id="filterStart">
+<input type="date" id="filterEnd">
+<button id="filterBtn">Anzeigen</button>
+<div class="filterResult">
+    Einzahlungen: <span id="filterEin">0.00</span> € | 
+    Entnahmen: <span id="filterAus">0.00</span> € | 
+    Netto: <span id="filterNetto">0.00</span> €
+</div>
+</div>
+
+</div>
+
+<script>
+const werte=[100,50,20,10,5,2,1,0.5,0.2,0.1,0.05,0.02,0.01];
+let kasse={};
+let eintraege=[];
+
+const datumInput=document.getElementById("datumInput");
+const typSelect=document.getElementById("typSelect");
+const wertSelect=document.getElementById("wertSelect");
+const anzahlInput=document.getElementById("anzahlInput");
+const betragInput=document.getElementById("betragInput");
+const overviewBody=document.getElementById("overviewBody");
+const entryBody=document.getElementById("entryBody");
+const gesamtAnzeige=document.getElementById("gesamtAnzeige");
+const addBtn=document.getElementById("addBtn");
+
+const filterStart=document.getElementById("filterStart");
+const filterEnd=document.getElementById("filterEnd");
+const filterBtn=document.getElementById("filterBtn");
+const filterEin=document.getElementById("filterEin");
+const filterAus=document.getElementById("filterAus");
+const filterNetto=document.getElementById("filterNetto");
+
+// Heutiges Datum automatisch
+datumInput.valueAsDate = new Date();
+
+// Dropdown füllen
+werte.forEach(w=>{
+    let opt=document.createElement("option");
+    opt.value=w;
+    opt.textContent=w.toFixed(2)+" €";
+    wertSelect.appendChild(opt);
+});
+
+// LocalStorage laden
+function ladeLocalStorage(){
+    const data=localStorage.getItem("kasseData");
+    if(data){
+        const parsed=JSON.parse(data);
+        kasse=parsed.kasse || {};
+        eintraege=parsed.eintraege || [];
+        updateOverview();
+        updateEntries();
+    }
+}
+
+// LocalStorage speichern
+function speichereLocalStorage(){
+    localStorage.setItem("kasseData",JSON.stringify({kasse,eintraege}));
+}
+
+// Hinzufügen-Funktion
+function hinzufuegen(){
+    let datum=datumInput.value;
+    let typ=typSelect.value;
+    let wert=parseFloat(wertSelect.value);
+    let anzahl=parseFloat(anzahlInput.value);
+    let betrag=parseFloat(betragInput.value);
+
+    if(!datum){
+        alert("Datum ist Pflicht.");
+        return;
+    }
+    if(isNaN(anzahl) && isNaN(betrag)){
+        alert("Bitte Anzahl oder Gesamtbetrag eingeben.");
+        return;
+    }
+    if(isNaN(anzahl)){
+        anzahl=betrag/wert;
+    }
+
+    let gesamt=anzahl*wert;
+    if(typ==="entnahme") gesamt*=-1;
+
+    if(!kasse[wert]) kasse[wert]=0;
+    kasse[wert]+= (typ==="einzahlung"? anzahl : -anzahl);
+
+    eintraege.push({datum,typ,wert,anzahl,gesamt});
+
+    anzahlInput.value="";
+    betragInput.value="";
+    anzahlInput.focus();
+
+    updateOverview();
+    updateEntries();
+    speichereLocalStorage();
+}
+
+addBtn.addEventListener("click",hinzufuegen);
+
+// Enter-Fokus
+datumInput.addEventListener("keydown", e=>{if(e.key==="Enter"){e.preventDefault(); typSelect.focus();}});
+typSelect.addEventListener("keydown", e=>{if(e.key==="Enter"){e.preventDefault(); wertSelect.focus();}});
+wertSelect.addEventListener("keydown", e=>{if(e.key==="Enter"){e.preventDefault(); anzahlInput.focus();}});
+anzahlInput.addEventListener("keydown", e=>{if(e.key==="Enter"){e.preventDefault(); betragInput.focus();}});
+betragInput.addEventListener("keydown", e=>{if(e.key==="Enter"){e.preventDefault(); hinzufuegen();}});
+
+function updateOverview(){
+    overviewBody.innerHTML="";
+    let gesamtSumme=0;
+    werte.forEach(w=>{
+        if(kasse[w]){
+            let anzahl=Math.abs(kasse[w]);
+            let gesamt=w*anzahl;
+            gesamtSumme+=kasse[w]*w;
+            let row=document.createElement("tr");
+            row.innerHTML=`<td>${w.toFixed(2)} €</td><td>${anzahl.toFixed(2)}</td><td>${gesamt.toFixed(2)} €</td>`;
+            overviewBody.appendChild(row);
+        }
+    });
+    gesamtAnzeige.textContent=gesamtSumme.toFixed(2);
+}
+
+function updateEntries(){
+    entryBody.innerHTML="";
+    eintraege.forEach((e,index)=>{
+        let row=document.createElement("tr");
+        row.innerHTML=`
+        <td>${new Date(e.datum).toLocaleDateString("de-DE")}</td>
+        <td class="${e.typ==='einzahlung'?'typSymbolPlus':'typSymbolMinus'}">${e.typ==='einzahlung'?'+':'–'}</td>
+        <td>${e.wert.toFixed(2)} €</td>
+        <td>${e.anzahl.toFixed(2)}</td>
+        <td>${Math.abs(e.gesamt).toFixed(2)} €</td>
+        <td><button class="deleteBtn" onclick="deleteEntry(${index})">X</button></td>`;
+        entryBody.appendChild(row);
+    });
+}
+
+function deleteEntry(index){
+    if(!confirm("Eintrag wirklich löschen?")) return;
+    let e=eintraege[index];
+    kasse[e.wert]-= (e.typ==="einzahlung"? e.anzahl : -e.anzahl);
+    if(kasse[e.wert]<=0) delete kasse[e.wert];
+    eintraege.splice(index,1);
+    updateOverview();
+    updateEntries();
+    speichereLocalStorage();
+}
+
+// Filterfunktion
+filterBtn.addEventListener("click",()=>{
+    let start=new Date(filterStart.value);
+    let end=new Date(filterEnd.value);
+    if(!filterStart.value || !filterEnd.value){
+        alert("Bitte Start- und Enddatum wählen.");
+        return;
+    }
+    let ein=0, aus=0;
+    eintraege.forEach(e=>{
+        let datum=new Date(e.datum);
+        if(datum>=start && datum<=end){
+            if(e.typ==="einzahlung") ein+=Math.abs(e.gesamt);
+            else aus+=Math.abs(e.gesamt);
+        }
+    });
+    filterEin.textContent=ein.toFixed(2);
+    filterAus.textContent=aus.toFixed(2);
+    filterNetto.textContent=(ein-aus).toFixed(2);
+});
+
+// PDF Export übersichtlich + farbige Plus/Minus
+document.getElementById("pdfBtn").addEventListener("click",()=>{
+    const { jsPDF }=window.jspdf;
+    const doc=new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    doc.setFontSize(16);
+    doc.text("Kassenbuch",pageWidth/2,15,{align:"center"});
+    doc.setFontSize(12);
+    let y=25;
+
+    // Kopfzeile
+    doc.text("Datum",10,y);
+    doc.text("Typ",40,y);
+    doc.text("Wert",60,y);
+    doc.text("Anzahl",90,y);
+    doc.text("Gesamt",120,y);
+    y+=6;
+    doc.setLineWidth(0.5);
+    doc.line(10,y,150,y); // Linie nur unter Kopfzeile
+    y+=4;
+
+    let gesamtSumme=0;
+    eintraege.forEach(e=>{
+        if(y>280){
+            doc.addPage();
+            y=20;
+        }
+        let typSymbol=e.typ==="einzahlung"?"+":"–";
+        if(e.typ==="einzahlung") doc.setTextColor(0,170,0);
+        else doc.setTextColor(255,0,0);
+
+        doc.text(typSymbol,45,y);
+        doc.setTextColor(0,0,0);
+        doc.text(new Date(e.datum).toLocaleDateString("de-DE"),10,y);
+        doc.text(e.wert.toFixed(2)+" €",60,y);
+        doc.text(e.anzahl.toFixed(2),95,y);
+        doc.text(Math.abs(e.gesamt).toFixed(2)+" €",125,y);
+        y+=7;
+        gesamtSumme+=e.gesamt;
+    });
+    y+=5;
+    doc.setTextColor(0,0,0);
+    doc.setFontSize(14);
+    doc.text("Aktueller Bestand: "+gesamtSumme.toFixed(2)+" €",10,y);
+    doc.save("Kassenbuch.pdf");
+});
+
+// LocalStorage laden beim Start
+ladeLocalStorage();
+</script>
+
+</body>
+</html>
